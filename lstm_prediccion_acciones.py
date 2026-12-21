@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 import yfinance as yf
 import matplotlib.pyplot as plt
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.preprocessing import StandardScaler
 import torch
 import torch.nn as nn
 
@@ -11,7 +11,8 @@ import torch.nn as nn
 # ── Configuracion ────────────────────────────────────────────────────────────
 
 SEMILLA = 42
-FEATURES = ['7. Adj Close', '5. Volume', 'RSI', 'EMA_20', 'EMA_50', 'EMA_200']
+# Todas relativas, para que no dependan del nivel de precio. RETORNO va primero: es el target.
+FEATURES = ['RETORNO', 'VOLUMEN_REL', 'RSI', 'DIST_EMA_20', 'DIST_EMA_50', 'DIST_EMA_200']
 PROP_TEST = 0.2         # tramo final reservado para la evaluacion walk-forward
 PROP_VAL = 0.1          # final de los datos de ajuste, solo para early stopping
 REENTRENAR_CADA = 20    # dias de mercado entre reentrenamientos (1 = todos los dias)
@@ -81,6 +82,14 @@ def calcular_indicadores(data):
     data['EMA_50'] = data['7. Adj Close'].ewm(span=50, adjust=False).mean()
     data['EMA_200'] = data['7. Adj Close'].ewm(span=200, adjust=False).mean()
     data['RSI'] = calcular_rsi(data['7. Adj Close'])
+
+    log_precio = np.log(data['7. Adj Close'])
+    data['RETORNO'] = log_precio.diff().fillna(0.0)
+    volumen_medio = data['5. Volume'].rolling(20, min_periods=1).mean()
+    data['VOLUMEN_REL'] = (data['5. Volume'] / volumen_medio).fillna(1.0)
+    for span in (20, 50, 200):
+        data[f'DIST_EMA_{span}'] = log_precio - np.log(data[f'EMA_{span}'])
+    data['VOLATILIDAD'] = np.sqrt((data['RETORNO'] ** 2).ewm(span=20, adjust=False).mean())
     return data
 
 
@@ -96,7 +105,7 @@ def entrenar_modelo(valores, seq_length=7, epochs=100, semilla=SEMILLA):
     """Entrena con `valores` (filas = dias, columnas = FEATURES), que debe contener solo pasado.
 
     El ultimo PROP_VAL se usa solo para early stopping: ni los pesos ni los
-    escaladores se ajustan con el.
+    el escalador se ajustan con el.
     """
     np.random.seed(semilla)
     torch.manual_seed(semilla)
@@ -104,8 +113,7 @@ def entrenar_modelo(valores, seq_length=7, epochs=100, semilla=SEMILLA):
     n_val = max(1, int(PROP_VAL * (len(valores) - seq_length)))
     corte = len(valores) - n_val
 
-    scaler = MinMaxScaler().fit(valores[:corte])
-    scaler_target = MinMaxScaler().fit(valores[:corte, :1])
+    scaler = StandardScaler().fit(valores[:corte])
 
     X, y = create_sequences(scaler.transform(valores), seq_length)
     X = torch.tensor(X, dtype=torch.float32)
@@ -151,31 +159,30 @@ def entrenar_modelo(valores, seq_length=7, epochs=100, semilla=SEMILLA):
     if best_state is not None:
         model.load_state_dict(best_state)
     model.eval()
-    return model, scaler, scaler_target
+    return model, scaler
 
 
 def pronosticar(modelo, historial, seq_length=7, dias=7):
-    """Pronostico autoregresivo de `dias` dias de mercado a partir del final de `historial`.
+    """Precios pronosticados para los `dias` dias de mercado que siguen a `historial`.
 
+    El modelo predice el retorno de cada dia, que se aplica sobre el ultimo precio.
     `historial` debe ser la serie completa, no solo desde la fecha de inicio: asi
     las EMAs de cada paso se calculan igual que en el entrenamiento.
     """
-    model, scaler, scaler_target = modelo
+    model, scaler = modelo
     precios = historial['7. Adj Close'].tolist()
     volumenes = historial['5. Volume'].tolist()
 
-    predicciones = []
     for _ in range(dias):
         extendido = calcular_indicadores(
             pd.DataFrame({'7. Adj Close': precios, '5. Volume': volumenes}))
         ventana = scaler.transform(extendido[FEATURES].to_numpy(dtype=float)[-seq_length:])
         with torch.no_grad():
             pred_scaled = model(torch.tensor(ventana, dtype=torch.float32).unsqueeze(0)).item()
-        pred_price = scaler_target.inverse_transform([[pred_scaled]])[0, 0]
-        predicciones.append(pred_price)
-        precios.append(pred_price)
-        volumenes.append(volumenes[-1])
-    return np.array(predicciones)
+        retorno = pred_scaled * scaler.scale_[0] + scaler.mean_[0]
+        precios.append(precios[-1] * np.exp(retorno))
+        volumenes.append(np.mean(volumenes[-20:]))  # volumen futuro desconocido: el promedio
+    return np.array(precios[-dias:])
 
 
 def evaluar_walk_forward(data, inicio, seq_length=7, dias=7, epochs=100,
@@ -203,13 +210,16 @@ def evaluar_walk_forward(data, inicio, seq_length=7, dias=7, epochs=100,
         real[k, :h] = precios[objetivo:objetivo + h]
         naive[k, :h] = precios[objetivo - 1]
 
+    # Error relativo en unidades de la volatilidad que habia al momento de predecir
+    volatilidad = data['VOLATILIDAD'].to_numpy()[primer_test - 1:n - 1, None]
+    error_normalizado = np.abs(np.log(real / pred)) / volatilidad
+
     metricas = pd.DataFrame({
         'RMSE LSTM': np.sqrt(np.nanmean((pred - real) ** 2, axis=0)),
-        'RMSE naive': np.sqrt(np.nanmean((naive - real) ** 2, axis=0)),
+        'RMSE base': np.sqrt(np.nanmean((naive - real) ** 2, axis=0)),
         'MAE LSTM': np.nanmean(np.abs(pred - real), axis=0),
-        'MAE naive': np.nanmean(np.abs(naive - real), axis=0),
-        # Error relativo que no se supero en el NIVEL_INTERVALO de los casos
-        'Margen': np.nanquantile(np.abs(np.log(real / pred)), NIVEL_INTERVALO, axis=0),
+        'MAE base': np.nanmean(np.abs(naive - real), axis=0),
+        'Margen': np.nanquantile(error_normalizado, NIVEL_INTERVALO, axis=0),
     }, index=pd.RangeIndex(1, dias + 1, name='Dias adelante'))
 
     serie = pd.DataFrame({
@@ -238,12 +248,14 @@ def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, e
     modelo = entrenar_modelo(data_lstm[FEATURES].to_numpy(dtype=float), seq_length, epochs)
     predictions = pronosticar(modelo, data, seq_length, dias)
 
-    # El ancho del intervalo es el error medido en el walk-forward a cada horizonte
-    margen = evaluacion['metricas']['Margen'].to_numpy()
+    # Ancho del intervalo: error medido en el walk-forward a cada horizonte, ajustado a
+    # la volatilidad actual
+    margen = evaluacion['metricas']['Margen'].to_numpy() * data['VOLATILIDAD'].iloc[-1]
     df_future = pd.DataFrame({
         # Dias habiles: cada paso del modelo es un dia de mercado (no contempla feriados)
         'Date': pd.bdate_range(start=data['Date'].iloc[-1] + pd.Timedelta(days=1), periods=dias),
         '7. Adj Close': predictions,
+        'Retorno': predictions / data['7. Adj Close'].iloc[-1] - 1,  # acumulado desde hoy
         'Inferior': predictions * np.exp(-margen),
         'Superior': predictions * np.exp(margen),
     })
@@ -253,17 +265,10 @@ def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, e
 
 def mostrar_evaluacion(evaluacion):
     metricas, serie = evaluacion['metricas'], evaluacion['serie']
-    un_dia = metricas.loc[1]
     print(f'--- Evaluacion walk-forward ({len(serie)} dias, '
           f"{serie['Date'].iloc[0]:%Y-%m-%d} a {serie['Date'].iloc[-1]:%Y-%m-%d}) ---")
-    print('Prediccion a 1 dia, comparada con el baseline "manana = hoy":')
-    for nombre in ('RMSE', 'MAE'):
-        lstm, naive = un_dia[f'{nombre} LSTM'], un_dia[f'{nombre} naive']
-        comparacion = 'mejor' if lstm < naive else 'peor'
-        print(f'  {nombre}: LSTM ${lstm:.2f} | baseline ${naive:.2f} '
-              f'(LSTM {abs(lstm / naive - 1):.0%} {comparacion})')
-    print('\nError segun cuantos dias adelante se predice (USD):')
-    print(metricas.drop(columns='Margen').round(2).to_string())
+    print('Error en USD ("base" = suponer que el precio no cambia):')
+    print(metricas[['RMSE LSTM', 'RMSE base', 'MAE LSTM', 'MAE base']].round(2).to_string())
     print()
 
 
@@ -309,7 +314,7 @@ def graficar(data, data_lstm, df_future, evaluacion, ticker):
 
     print(f'\n--- Prediccion proximos {len(df_future)} dias (intervalo {NIVEL_INTERVALO:.0%}) ---')
     for _, row in df_future.iterrows():
-        print(f"  {row['Date'].strftime('%Y-%m-%d')}:  ${row['7. Adj Close']:.2f}"
+        print(f"  {row['Date'].strftime('%Y-%m-%d')}:  ${row['7. Adj Close']:.2f} ({row['Retorno']:+.1%})"
               f"  [${row['Inferior']:.2f} - ${row['Superior']:.2f}]")
     print()
     mostrar_evaluacion(evaluacion)
