@@ -1,6 +1,6 @@
 # Prediccion de Precios de Acciones con LSTM (PyTorch)
 
-Modelo de prediccion de precios bursatiles usando una red neuronal LSTM (Long Short-Term Memory) con PyTorch. Descarga datos historicos via `yfinance`, calcula indicadores tecnicos (RSI, EMA, Volumen) y genera predicciones a 7 dias con analisis de senales.
+Modelo de prediccion de precios bursatiles usando una red neuronal LSTM (Long Short-Term Memory) con PyTorch. Descarga datos historicos via `yfinance`, calcula indicadores tecnicos (RSI, EMA, Volumen) y predice el retorno de los proximos 7 dias con analisis de senales.
 
 ---
 
@@ -37,10 +37,8 @@ Senal EMA:     Tendencia BAJISTA: precio por debajo de EMA 20 y EMA 50
 Senal RSI:     Zona NEUTRAL (RSI 48.2)  [sobrecompra >70 | sobreventa <30]
 Senal Volumen: Volumen ALTO (1.8x promedio 20d) — confirma movimiento
 
---- Prediccion proximos 7 dias ---
-  2026-10-17:  $361.54
-  2026-10-18:  $366.04
-  2026-10-19:  $369.95
+--- Prediccion proximos 7 dias (intervalo 80%) ---
+  <fecha>:  $<precio> (<retorno acumulado>)  [$<inferior> - $<superior>]
   ...
 ```
 
@@ -54,7 +52,22 @@ Senal Volumen: Volumen ALTO (1.8x promedio 20d) — confirma movimiento
 Precio de cierre ajustado desde el inicio de los datos disponibles.
 
 **Grafico 2 — Prediccion LSTM**
-Ultimos 30 dias reales + prediccion a 7 dias, con indicadores EMA 20, EMA 50 y EMA 200 superpuestos.
+Ultimos 30 dias reales + prediccion a 7 dias con su intervalo del 80%, con indicadores EMA 20, EMA 50 y EMA 200 superpuestos.
+
+**Grafico 3 — Evaluacion walk-forward**
+Precio real, prediccion de la LSTM a 1 dia y baseline "manana = hoy" en el tramo de test.
+
+---
+
+## Evaluacion
+
+El ultimo 20% de los datos se recorre dia por dia (walk-forward): en cada paso el modelo solo ve el pasado, predice y se compara con el precio real. Se informan RMSE y MAE en USD, de 1 a 7 dias adelante, junto a los del baseline "el precio no cambia". **Si la LSTM no le gana al baseline, su pronostico no aporta informacion.**
+
+- **Reentrenamiento**: desde cero cada 20 dias de mercado. Con `REENTRENAR_CADA = 1` se reentrena todos los dias, pero tarda unas 20 veces mas.
+- **Sin fuga de datos**: el escalador se ajusta solo con train. El ultimo 10% de los datos de ajuste es validacion y se usa solo para early stopping.
+- **Intervalos**: salen del error que la LSTM no supero en el 80% de los casos del walk-forward a cada horizonte, medido en relacion a la volatilidad de ese momento y ajustado a la actual. Son aproximados: con pocos dias de test, o si la volatilidad cambia de golpe, cubren menos del 80%.
+- **Minimo de datos**: 100 dias de mercado desde la fecha de inicio. Conviene usar dos anos o mas: con pocos meses la evaluacion tiene muy pocos dias.
+- **Reproducibilidad**: semilla fija (`SEMILLA = 42`).
 
 ---
 
@@ -66,19 +79,18 @@ Ultimos 30 dias reales + prediccion a 7 dias, con indicadores EMA 20, EMA 50 y E
 - **Funcion de perdida**: MSE
 - **EarlyStopping**: manual, patience=10, restaura mejores pesos
 - **Ventana de secuencia**: 7 dias
-- **Forecast**: autoregresivo, recalcula indicadores en cada paso
-- **Escalado**: MinMaxScaler (uno para features, otro para target)
+- **Forecast**: autoregresivo, recalcula los indicadores en cada paso con el historial completo; fechas en dias habiles (no contempla feriados)
+- **Target**: retorno logaritmico del dia siguiente, que se reconvierte a precio
+- **Escalado**: StandardScaler, ajustado solo con train
 
 ### Features de entrada
 
 | Feature | Descripcion |
 |---------|-------------|
-| Adj Close | Precio de cierre ajustado |
-| Volume | Volumen operado |
+| Retorno | Retorno logaritmico diario del cierre ajustado |
+| Volumen relativo | Volumen del dia / promedio de 20 dias |
 | RSI (14) | Indice de Fuerza Relativa |
-| EMA 20 | Media movil exponencial de 20 dias |
-| EMA 50 | Media movil exponencial de 50 dias |
-| EMA 200 | Media movil exponencial de 200 dias |
+| Distancia a EMA 20, 50 y 200 | Diferencia logaritmica entre el precio y cada media movil (3 features) |
 
 ---
 
