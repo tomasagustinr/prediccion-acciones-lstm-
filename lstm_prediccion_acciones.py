@@ -8,6 +8,17 @@ import torch
 import torch.nn as nn
 
 
+# ── Configuracion ────────────────────────────────────────────────────────────
+
+SEMILLA = 42
+FEATURES = ['7. Adj Close', '5. Volume', 'RSI', 'EMA_20', 'EMA_50', 'EMA_200']
+PROP_TEST = 0.2         # tramo final reservado para la evaluacion walk-forward
+PROP_VAL = 0.1          # final de los datos de ajuste, solo para early stopping
+REENTRENAR_CADA = 20    # dias de mercado entre reentrenamientos (1 = todos los dias)
+NIVEL_INTERVALO = 0.8   # cobertura nominal de los intervalos del pronostico
+MIN_DIAS = 100          # minimo de dias de mercado desde la fecha de inicio
+
+
 # ── Modelo LSTM en PyTorch ───────────────────────────────────────────────────
 
 class LSTMModel(nn.Module):
@@ -81,44 +92,29 @@ def create_sequences(data, seq_length):
     return np.array(X), np.array(y)
 
 
-def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, epochs=100):
-    data = df_stocks[df_stocks['6. Stock'] == ticker].copy()
-    data.sort_values('Date', inplace=True)
-    data.reset_index(drop=True, inplace=True)
-    data = calcular_indicadores(data)
+def entrenar_modelo(valores, seq_length=7, epochs=100, semilla=SEMILLA):
+    """Entrena con `valores` (filas = dias, columnas = FEATURES), que debe contener solo pasado.
 
-    data_lstm = data[data['Date'] >= pd.Timestamp(fecha_inicio)].copy()
-    data_lstm.sort_values('Date', ascending=True, inplace=True)
-    data_lstm.reset_index(drop=True, inplace=True)
+    El ultimo PROP_VAL se usa solo para early stopping: ni los pesos ni los
+    escaladores se ajustan con el.
+    """
+    np.random.seed(semilla)
+    torch.manual_seed(semilla)
 
-    if len(data_lstm) < seq_length + 5:
-        raise ValueError(f'Muy pocos datos desde {fecha_inicio}. Elegi una fecha mas antigua.')
+    n_val = max(1, int(PROP_VAL * (len(valores) - seq_length)))
+    corte = len(valores) - n_val
 
-    feature_cols = ['7. Adj Close', '5. Volume', 'RSI', 'EMA_20', 'EMA_50', 'EMA_200']
+    scaler = MinMaxScaler().fit(valores[:corte])
+    scaler_target = MinMaxScaler().fit(valores[:corte, :1])
 
-    scaler = MinMaxScaler()
-    scaled_data = scaler.fit_transform(data_lstm[feature_cols])
+    X, y = create_sequences(scaler.transform(valores), seq_length)
+    X = torch.tensor(X, dtype=torch.float32)
+    y = torch.tensor(y, dtype=torch.float32).unsqueeze(1)
+    n_train = corte - seq_length
+    X_train, y_train = X[:n_train], y[:n_train]
+    X_val, y_val = X[n_train:], y[n_train:]
 
-    scaler_target = MinMaxScaler()
-    scaler_target.fit_transform(data_lstm[['7. Adj Close']])
-
-    X, y = create_sequences(scaled_data, seq_length)
-    split = int(0.8 * len(X))
-    X_train, y_train = X[:split], y[:split]
-
-    n_features = len(feature_cols)
-
-    X_train_t = torch.tensor(X_train, dtype=torch.float32)
-    y_train_t = torch.tensor(y_train, dtype=torch.float32).unsqueeze(1)
-
-    # Separar validacion (10% del entrenamiento)
-    val_size = max(1, int(0.1 * len(X_train_t)))
-    X_val_t = X_train_t[-val_size:]
-    y_val_t = y_train_t[-val_size:]
-    X_train_t = X_train_t[:-val_size]
-    y_train_t = y_train_t[:-val_size]
-
-    model = LSTMModel(n_features=n_features)
+    model = LSTMModel(n_features=valores.shape[1])
     optimizer = torch.optim.Adam(model.parameters())
     criterion = nn.MSELoss()
 
@@ -131,22 +127,17 @@ def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, e
 
     for epoch in range(epochs):
         model.train()
-        indices = torch.randperm(len(X_train_t))
-        for start in range(0, len(X_train_t), batch_size):
+        indices = torch.randperm(n_train)
+        for start in range(0, n_train, batch_size):
             batch_idx = indices[start:start + batch_size]
-            X_batch = X_train_t[batch_idx]
-            y_batch = y_train_t[batch_idx]
-
             optimizer.zero_grad()
-            pred = model(X_batch)
-            loss = criterion(pred, y_batch)
+            loss = criterion(model(X_train[batch_idx]), y_train[batch_idx])
             loss.backward()
             optimizer.step()
 
         model.eval()
         with torch.no_grad():
-            val_pred = model(X_val_t)
-            val_loss = criterion(val_pred, y_val_t).item()
+            val_loss = criterion(model(X_val), y_val).item()
 
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -159,41 +150,124 @@ def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, e
 
     if best_state is not None:
         model.load_state_dict(best_state)
-
-    # Forecast: recalcular indicadores en cada paso
     model.eval()
-    price_history = data_lstm['7. Adj Close'].values.tolist()
-    volume_last = data_lstm['5. Volume'].values[-1]
-    last_window = scaled_data[-seq_length:]
+    return model, scaler, scaler_target
 
-    future_preds = []
+
+def pronosticar(modelo, historial, seq_length=7, dias=7):
+    """Pronostico autoregresivo de `dias` dias de mercado a partir del final de `historial`.
+
+    `historial` debe ser la serie completa, no solo desde la fecha de inicio: asi
+    las EMAs de cada paso se calculan igual que en el entrenamiento.
+    """
+    model, scaler, scaler_target = modelo
+    precios = historial['7. Adj Close'].tolist()
+    volumenes = historial['5. Volume'].tolist()
+
+    predicciones = []
     for _ in range(dias):
-        input_t = torch.tensor(last_window, dtype=torch.float32).unsqueeze(0)
+        extendido = calcular_indicadores(
+            pd.DataFrame({'7. Adj Close': precios, '5. Volume': volumenes}))
+        ventana = scaler.transform(extendido[FEATURES].to_numpy(dtype=float)[-seq_length:])
         with torch.no_grad():
-            pred_scaled = model(input_t).item()
+            pred_scaled = model(torch.tensor(ventana, dtype=torch.float32).unsqueeze(0)).item()
         pred_price = scaler_target.inverse_transform([[pred_scaled]])[0, 0]
-        future_preds.append(pred_price)
-        price_history.append(pred_price)
-
-        price_series = pd.Series(price_history)
-        new_ema20 = price_series.ewm(span=20, adjust=False).mean().iloc[-1]
-        new_ema50 = price_series.ewm(span=50, adjust=False).mean().iloc[-1]
-        new_ema200 = price_series.ewm(span=200, adjust=False).mean().iloc[-1]
-        new_rsi = calcular_rsi(price_series).iloc[-1]
-
-        new_row = np.array([[pred_price, volume_last, new_rsi, new_ema20, new_ema50, new_ema200]])
-        new_row_scaled = scaler.transform(new_row)
-        last_window = np.vstack([last_window[1:], new_row_scaled])
-
-    predictions = np.array(future_preds)
-    last_date = data_lstm['Date'].iloc[-1]
-    next_dates = pd.date_range(start=last_date + pd.Timedelta(days=1), periods=dias)
-    df_future = pd.DataFrame({'Date': next_dates, '7. Adj Close': predictions})
-
-    return data, data_lstm, df_future
+        predicciones.append(pred_price)
+        precios.append(pred_price)
+        volumenes.append(volumenes[-1])
+    return np.array(predicciones)
 
 
-def graficar(data, data_lstm, df_future, ticker):
+def evaluar_walk_forward(data, inicio, seq_length=7, dias=7, epochs=100,
+                         reentrenar_cada=REENTRENAR_CADA, semilla=SEMILLA):
+    """Recorre el tramo de test dia por dia, usando en cada paso solo datos anteriores.
+
+    Para cada dia pronostica los `dias` siguientes y los compara con el precio real y
+    con el baseline ingenuo (el ultimo precio conocido se mantiene). El modelo se
+    reentrena desde cero cada `reentrenar_cada` dias con todo el pasado disponible.
+    """
+    n = len(data)
+    n_test = int(PROP_TEST * (n - inicio - seq_length))
+    primer_test = n - n_test
+    precios = data['7. Adj Close'].to_numpy(dtype=float)
+
+    # Fila = dia de test, columna = horizonte. NaN cuando el dia real todavia no existe.
+    pred, real, naive = (np.full((n_test, dias), np.nan) for _ in range(3))
+    for k, objetivo in enumerate(range(primer_test, n)):
+        pasado = data.iloc[:objetivo]
+        if k % reentrenar_cada == 0:
+            modelo = entrenar_modelo(
+                pasado[FEATURES].to_numpy(dtype=float)[inicio:], seq_length, epochs, semilla)
+        h = min(dias, n - objetivo)
+        pred[k, :h] = pronosticar(modelo, pasado, seq_length, h)
+        real[k, :h] = precios[objetivo:objetivo + h]
+        naive[k, :h] = precios[objetivo - 1]
+
+    metricas = pd.DataFrame({
+        'RMSE LSTM': np.sqrt(np.nanmean((pred - real) ** 2, axis=0)),
+        'RMSE naive': np.sqrt(np.nanmean((naive - real) ** 2, axis=0)),
+        'MAE LSTM': np.nanmean(np.abs(pred - real), axis=0),
+        'MAE naive': np.nanmean(np.abs(naive - real), axis=0),
+        # Error relativo que no se supero en el NIVEL_INTERVALO de los casos
+        'Margen': np.nanquantile(np.abs(np.log(real / pred)), NIVEL_INTERVALO, axis=0),
+    }, index=pd.RangeIndex(1, dias + 1, name='Dias adelante'))
+
+    serie = pd.DataFrame({
+        'Date': data['Date'].to_numpy()[primer_test:],
+        'Real': real[:, 0], 'LSTM': pred[:, 0], 'Naive': naive[:, 0],
+    })
+    return {'metricas': metricas, 'serie': serie}
+
+
+def entrenar_y_predecir(df_stocks, ticker, fecha_inicio, seq_length=7, dias=7, epochs=100):
+    data = df_stocks[df_stocks['6. Stock'] == ticker].copy()
+    data.sort_values('Date', inplace=True)
+    data.reset_index(drop=True, inplace=True)
+    data = calcular_indicadores(data)
+
+    data_lstm = data[data['Date'] >= pd.Timestamp(fecha_inicio)].reset_index(drop=True)
+    if len(data_lstm) < MIN_DIAS:
+        raise ValueError(
+            f'Hay {len(data_lstm)} dias de mercado desde {fecha_inicio} y se necesitan al menos '
+            f'{MIN_DIAS} para entrenar y evaluar. Elegi una fecha mas antigua.')
+    inicio = len(data) - len(data_lstm)
+
+    evaluacion = evaluar_walk_forward(data, inicio, seq_length, dias, epochs)
+
+    # Modelo final: se entrena con todos los datos disponibles hasta hoy
+    modelo = entrenar_modelo(data_lstm[FEATURES].to_numpy(dtype=float), seq_length, epochs)
+    predictions = pronosticar(modelo, data, seq_length, dias)
+
+    # El ancho del intervalo es el error medido en el walk-forward a cada horizonte
+    margen = evaluacion['metricas']['Margen'].to_numpy()
+    df_future = pd.DataFrame({
+        # Dias habiles: cada paso del modelo es un dia de mercado (no contempla feriados)
+        'Date': pd.bdate_range(start=data['Date'].iloc[-1] + pd.Timedelta(days=1), periods=dias),
+        '7. Adj Close': predictions,
+        'Inferior': predictions * np.exp(-margen),
+        'Superior': predictions * np.exp(margen),
+    })
+
+    return data, data_lstm, df_future, evaluacion
+
+
+def mostrar_evaluacion(evaluacion):
+    metricas, serie = evaluacion['metricas'], evaluacion['serie']
+    un_dia = metricas.loc[1]
+    print(f'--- Evaluacion walk-forward ({len(serie)} dias, '
+          f"{serie['Date'].iloc[0]:%Y-%m-%d} a {serie['Date'].iloc[-1]:%Y-%m-%d}) ---")
+    print('Prediccion a 1 dia, comparada con el baseline "manana = hoy":')
+    for nombre in ('RMSE', 'MAE'):
+        lstm, naive = un_dia[f'{nombre} LSTM'], un_dia[f'{nombre} naive']
+        comparacion = 'mejor' if lstm < naive else 'peor'
+        print(f'  {nombre}: LSTM ${lstm:.2f} | baseline ${naive:.2f} '
+              f'(LSTM {abs(lstm / naive - 1):.0%} {comparacion})')
+    print('\nError segun cuantos dias adelante se predice (USD):')
+    print(metricas.drop(columns='Margen').round(2).to_string())
+    print()
+
+
+def graficar(data, data_lstm, df_future, evaluacion, ticker):
     precio_actual = data['7. Adj Close'].iloc[-1]
     ema20_actual  = data['EMA_20'].iloc[-1]
     ema50_actual  = data['EMA_50'].iloc[-1]
@@ -233,10 +307,12 @@ def graficar(data, data_lstm, df_future, ticker):
     print(f'Senal RSI:     {senal_rsi}  [sobrecompra >70 | sobreventa <30]')
     print(f'Senal Volumen: {senal_vol}')
 
-    print(f'\n--- Prediccion proximos {len(df_future)} dias ---')
+    print(f'\n--- Prediccion proximos {len(df_future)} dias (intervalo {NIVEL_INTERVALO:.0%}) ---')
     for _, row in df_future.iterrows():
-        print(f"  {row['Date'].strftime('%Y-%m-%d')}:  ${row['7. Adj Close']:.2f}")
+        print(f"  {row['Date'].strftime('%Y-%m-%d')}:  ${row['7. Adj Close']:.2f}"
+              f"  [${row['Inferior']:.2f} - ${row['Superior']:.2f}]")
     print()
+    mostrar_evaluacion(evaluacion)
 
     fig1, ax1 = plt.subplots(figsize=(14, 4))
     ax1.plot(data['Date'], data['7. Adj Close'],
@@ -262,6 +338,8 @@ def graficar(data, data_lstm, df_future, ticker):
     ax2.plot(df_future['Date'], df_future['7. Adj Close'],
              label=f'Prediccion LSTM ({len(df_future)} dias)',
              color='#d62728', linewidth=2, linestyle='--', marker='o', markersize=5)
+    ax2.fill_between(df_future['Date'], df_future['Inferior'], df_future['Superior'],
+                     color='#d62728', alpha=0.15, label=f'Intervalo {NIVEL_INTERVALO:.0%}')
     ax2.axvline(x=data_lstm['Date'].iloc[-1], color='gray', linestyle=':', linewidth=1,
                 label='Hoy')
     ax2.set_title(f'Prediccion LSTM para {ticker} (proximos {len(df_future)} dias)', fontsize=13)
@@ -270,6 +348,21 @@ def graficar(data, data_lstm, df_future, ticker):
     ax2.legend()
     ax2.grid(True, alpha=0.3)
     fig2.tight_layout()
+    plt.show()
+
+    serie = evaluacion['serie']
+    fig3, ax3 = plt.subplots(figsize=(14, 4))
+    ax3.plot(serie['Date'], serie['Real'], label='Precio real', color='#1f77b4', linewidth=1.2)
+    ax3.plot(serie['Date'], serie['LSTM'], label='Prediccion LSTM a 1 dia',
+             color='#d62728', linewidth=1.2, linestyle='--')
+    ax3.plot(serie['Date'], serie['Naive'], label='Baseline (manana = hoy)',
+             color='gray', linewidth=1, linestyle=':')
+    ax3.set_title(f'Evaluacion walk-forward de {ticker}', fontsize=13)
+    ax3.set_xlabel('Fecha')
+    ax3.set_ylabel('Precio (USD)')
+    ax3.legend()
+    ax3.grid(True, alpha=0.3)
+    fig3.tight_layout()
     plt.show()
 
 
@@ -297,12 +390,12 @@ if __name__ == '__main__':
         print(f'Ticker "{ticker}" no encontrado. Verifica que sea un simbolo valido.')
         exit(1)
 
-    print('Entrenando modelo LSTM...')
+    print('Entrenando y evaluando modelo LSTM (puede tardar unos minutos)...')
     try:
-        data, data_lstm, df_future = entrenar_y_predecir(df_stocks, ticker, fecha)
+        data, data_lstm, df_future, evaluacion = entrenar_y_predecir(df_stocks, ticker, fecha)
     except ValueError as e:
         print(f'Error: {e}')
         exit(1)
 
     print('Listo!\n')
-    graficar(data, data_lstm, df_future, ticker)
+    graficar(data, data_lstm, df_future, evaluacion, ticker)

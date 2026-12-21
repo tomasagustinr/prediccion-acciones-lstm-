@@ -37,10 +37,8 @@ Senal EMA:     Tendencia BAJISTA: precio por debajo de EMA 20 y EMA 50
 Senal RSI:     Zona NEUTRAL (RSI 48.2)  [sobrecompra >70 | sobreventa <30]
 Senal Volumen: Volumen ALTO (1.8x promedio 20d) — confirma movimiento
 
---- Prediccion proximos 7 dias ---
-  2026-10-17:  $361.54
-  2026-10-18:  $366.04
-  2026-10-19:  $369.95
+--- Prediccion proximos 7 dias (intervalo 80%) ---
+  <fecha>:  $<precio>  [$<inferior> - $<superior>]
   ...
 ```
 
@@ -54,7 +52,22 @@ Senal Volumen: Volumen ALTO (1.8x promedio 20d) — confirma movimiento
 Precio de cierre ajustado desde el inicio de los datos disponibles.
 
 **Grafico 2 — Prediccion LSTM**
-Ultimos 30 dias reales + prediccion a 7 dias, con indicadores EMA 20, EMA 50 y EMA 200 superpuestos.
+Ultimos 30 dias reales + prediccion a 7 dias con su intervalo del 80%, con indicadores EMA 20, EMA 50 y EMA 200 superpuestos.
+
+**Grafico 3 — Evaluacion walk-forward**
+Precio real, prediccion de la LSTM a 1 dia y baseline "manana = hoy" en el tramo de test.
+
+---
+
+## Evaluacion
+
+El ultimo 20% de los datos se recorre dia por dia (walk-forward): en cada paso el modelo solo ve el pasado, predice y se compara con el precio real. Se informan RMSE y MAE contra el baseline ingenuo "manana = hoy", de 1 a 7 dias adelante. **Si la LSTM no le gana al baseline, su pronostico no aporta informacion.**
+
+- **Reentrenamiento**: desde cero cada 20 dias de mercado. Con `REENTRENAR_CADA = 1` se reentrena todos los dias, pero tarda unas 20 veces mas.
+- **Sin fuga de datos**: los escaladores se ajustan solo con train. El ultimo 10% de los datos de ajuste es validacion y se usa solo para early stopping.
+- **Intervalos**: el margen de cada dia es el error que la LSTM no supero en el 80% de los casos del walk-forward a ese mismo horizonte. Suponen que el futuro se parece al tramo de test: si sube la volatilidad, cubren bastante menos del 80%.
+- **Minimo de datos**: 100 dias de mercado desde la fecha de inicio.
+- **Reproducibilidad**: semilla fija (`SEMILLA = 42`).
 
 ---
 
@@ -66,8 +79,8 @@ Ultimos 30 dias reales + prediccion a 7 dias, con indicadores EMA 20, EMA 50 y E
 - **Funcion de perdida**: MSE
 - **EarlyStopping**: manual, patience=10, restaura mejores pesos
 - **Ventana de secuencia**: 7 dias
-- **Forecast**: autoregresivo, recalcula indicadores en cada paso
-- **Escalado**: MinMaxScaler (uno para features, otro para target)
+- **Forecast**: autoregresivo, recalcula los indicadores en cada paso con el historial completo; fechas en dias habiles (no contempla feriados)
+- **Escalado**: MinMaxScaler (uno para features, otro para target), ajustado solo con train
 
 ### Features de entrada
 
