@@ -1,0 +1,99 @@
+ticker,cedear,empresa,sector,cik
+AAPL,AAPL,Apple Inc.,Technology,320193
+ABT,ABT,Abbott Laboratories,Healthcare,1800
+ADBE,ADBE,Adobe Inc.,Technology,796343
+ADP,ADP,Automatic Data Processing,Technology,8670
+AIG,AIG,American International Group,Financial Services,5272
+AMAT,AMAT,"Applied Materials, Inc.",Technology,6951
+AMD,AMD,"Advanced Micro Devices, Inc.",Technology,2488
+AMGN,AMGN,Amgen Inc.,Healthcare,318154
+AMZN,AMZN,"Amazon.com, Inc.",Consumer Cyclical,1018724
+AVY,AVY,Avery Dennison Corporation,Consumer Cyclical,8818
+AXP,AXP,American Express Company,Financial Services,4962
+BA,BA,Boeing Company (The),Industrials,12927
+BAC,BA.C,Bank of America Corporation,Financial Services,70858
+BG,BNG,Bunge Limited,Consumer Defensive,1996862 1144519
+BIIB,BIIB,Biogen Inc.,Healthcare,875045
+BMY,BMY,Bristol-Myers Squibb Company,Healthcare,14272
+BNY,BK,The Bank of New York Mellon,Financial Services,1390777
+C,C,"Citigroup, Inc.",Financial Services,831001
+CAH,CAH,"Cardinal Health, Inc.",Healthcare,721371
+CAR,CAR,"Avis Budget Group, Inc.",Industrials,723612
+CAT,CAT,"Caterpillar, Inc.",Industrials,18230
+CDE,CDE,"Coeur Mining, Inc.",Basic Materials,215466
+CL,CL,Colgate-Palmolive Company,Consumer Defensive,21665
+COST,COST,Costco Wholesale Corporation,Consumer Defensive,909832
+CRM,CRM,"Salesforce, Inc.",Technology,1108524
+CSCO,CSCO,"Cisco Systems, Inc.",Technology,858877
+CVX,CVX,Chevron Corporation,Energy,93410
+DD,DD,"DuPont de Nemours, Inc.",Basic Materials,1666700
+DE,DE,Deere & Company,Industrials,315189
+DIS,DISN,Walt Disney Company (The),Communication Services,1744489 1001039
+EBAY,EBAY,eBay Inc.,Consumer Cyclical,1065088
+FCX,FCX,"Freeport-McMoRan, Inc.",Basic Materials,831259
+FDX,FDX,FedEx Corporation,Industrials,1048911
+FSLR,FSLR,"First Solar, Inc.",Technology,1274494
+GE,GE,GE Aerospace,Industrials,40545
+GILD,GILD,"Gilead Sciences, Inc.",Healthcare,882095
+GLW,GLW,Corning Incorporated,Technology,24741
+GOOGL,GOOGL,Alphabet Inc.,Communication Services,1652044 1288776
+GS,GS,"Goldman Sachs Group, Inc.",Financial Services,886982
+HD,HD,"Home Depot, Inc. (The)",Consumer Cyclical,354950
+HL,HL,Hecla Mining Company,Basic Materials,719413
+HOG,HOG,"Harley-Davidson, Inc.",Consumer Cyclical,793952
+HON,HON,Honeywell International Inc.,Industrials,773840
+HPQ,HPQ,HP Inc.,Technology,47217
+HSY,HSY,The Hershey Company,Consumer Defensive,47111
+HWM,HWM,Howmet Aerospace Inc.,Industrials,4281
+IBM,IBM,International Business Machines,Technology,51143
+INTC,INTC,Intel Corporation,Technology,50863
+JNJ,JNJ,Johnson & Johnson,Healthcare,200406
+JPM,JPM,JP Morgan Chase & Co.,Financial Services,19617
+KMB,KMB,Kimberly-Clark Corporation,Consumer Defensive,55785
+KO,KO,Coca-Cola Company (The),Consumer Defensive,21344
+LLY,LLY,Eli Lilly and Company,Healthcare,59478
+LMT,LMT,Lockheed Martin Corporation,Industrials,936468
+LVS,LVS,Las Vegas Sands Corp.,Consumer Cyclical,1300514
+MCD,MCD,McDonald's Corporation,Consumer Cyclical,63908
+META,META,"Meta Platforms, Inc.",Communication Services,1326801
+MMM,MMM,3M Company,Industrials,66740
+MO,MO,"Altria Group, Inc.",Consumer Defensive,764180
+MRK,MRK,"Merck & Company, Inc.",Healthcare,310158
+MRSH,MMC,Marsh,Financial Services,62709
+MSFT,MSFT,Microsoft Corporation,Technology,789019
+MSI,MSI,"Motorola Solutions, Inc.",Technology,68505
+NEM,NEM,Newmont Corporation,Basic Materials,1164727
+NFLX,NFLX,"Netflix, Inc.",Communication Services,1065280
+NKE,NKE,"Nike, Inc.",Consumer Cyclical,320187
+NUE,NUE,Nucor Corporation,Basic Materials,73309
+NVDA,NVDA,NVIDIA Corporation,Technology,1045810
+ORCL,ORCL,Oracle Corporation,Technology,1341439
+PBI,PBI,Pitney Bowes Inc.,Industrials,78814
+PEP,PEP,"Pepsico, Inc.",Consumer Defensive,77476
+PFE,PFE,"Pfizer, Inc.",Healthcare,78003
+PG,PG,Procter & Gamble Company,Consumer Defensive,80424
+PYPL,PYPL,"PayPal Holdings, Inc.",Financial Services,1633917
+QCOM,QCOM,QUALCOMM Incorporated,Technology,804328
+RTX,RTX,RTX Corporation,Industrials,101829
+SBUX,SBUX,Starbucks Corporation,Consumer Cyclical,829224
+SCCO,SCCO,Southern Copper Corporation,Basic Materials,1001838
+SLB,SLB,SLB Limited,Energy,87347
+SNA,SNA,Snap-On Incorporated,Industrials,91440
+SNAP,SNAP,Snap Inc.,Communication Services,1564408
+SYY,SYY,Sysco Corporation,Consumer Defensive,2134688 96021
+T,T,AT&T Inc.,Communication Services,732717
+TGT,TGT,Target Corporation,Consumer Defensive,27419
+TMO,TMO,Thermo Fisher Scientific,Healthcare,97745
+TRIP,TRIP,"TripAdvisor, Inc.",Consumer Cyclical,1526520
+TRV,TRVV,"The Travelers Companies, Inc.",Financial Services,86312
+TSLA,TSLA,"Tesla, Inc.",Consumer Cyclical,1318605
+TXN,TXN,Texas Instruments Incorporated,Technology,97476
+USB,USB,U.S. Bancorp,Financial Services,36104
+V,V,Visa Inc.,Financial Services,1403161
+VRSN,VRSN,"VeriSign, Inc.",Technology,1014473
+VZ,VZ,Verizon Communications Inc.,Communication Services,732712
+WFC,WFC,Wells Fargo & Company,Financial Services,72971
+WMT,WMT,Walmart Inc.,Consumer Defensive,104169
+XOM,XOM,Exxon Mobil Corporation,Energy,2115436 34088
+XRX,XROX,Xerox Holdings Corporation,Industrials,1770450 108772
+YELP,YELP,Yelp Inc.,Communication Services,1345016
