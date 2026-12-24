@@ -1,0 +1,13 @@
+# Parametros del modelo de scoring. Los plazos estan en dias de mercado.
+inicio_precios: "2008-01-01"     # deja historia para calcular features desde 2010
+inicio_muestra: "2010-01-01"
+horizonte: 63                    # 3 meses
+rezago_entrada: 1                # se decide con el cierre de hoy y se compra al cierre siguiente
+historia_minima: 252             # dias de precios que necesita una accion para entrar
+minimo_acciones: 30              # acciones por fecha para calcular la mediana
+contexto: [SPY, ^VIX, ^TNX]      # variables de mercado, no se puntuan
+
+# Cortes por fecha (ver scoring/validation.py)
+anios_tuneo: [2015, 2020]
+anios_seleccion: [2021, 2023]
+inicio_prueba_final: "2024-01-01"  # se abre una sola vez

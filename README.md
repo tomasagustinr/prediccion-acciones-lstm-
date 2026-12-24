@@ -129,3 +129,20 @@ pip install yfinance torch scikit-learn pandas numpy matplotlib
 ## Advertencia
 
 Este proyecto es de caracter **educativo**. Las predicciones generadas por el modelo no constituyen asesoramiento financiero y no deben usarse para tomar decisiones de inversion.
+
+---
+
+## Scoring de CEDEARs (en desarrollo)
+
+La carpeta `scoring/` contiene un modelo nuevo, independiente del LSTM: ordena 98 acciones de EE. UU. con CEDEAR segun su chance de rendir mas que la mediana del grupo en los proximos 3 meses. Por ahora incluye los datos y la validacion; las features y los modelos vienen despues.
+
+```bash
+pip install -r requirements-scoring.txt
+python -m scoring.build    # baja precios y balances, los controla y guarda cache/muestra.pkl
+python -m pytest           # controles contra fuga de datos
+```
+
+- **Precios**: Yahoo Finance. Se guardan en `cache/`; `--actualizar` los vuelve a bajar.
+- **Balances**: API de la SEC. Cada dato se usa desde el dia siguiente a su presentacion. La SEC pide identificarse: se puede definir `SEC_USER_AGENT` con un contacto propio.
+- **Validacion**: un corte por anio, entrenando solo con el pasado y dejando 3 meses de separacion. 2015-2020 para tunear, 2021-2023 para elegir el modelo y 2024 en adelante como prueba final, que se usa una sola vez.
+- **Limitacion**: el universo son empresas que existen hoy, asi que los resultados historicos son optimistas.
